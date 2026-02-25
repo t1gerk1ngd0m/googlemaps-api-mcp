@@ -1,9 +1,0 @@
-{
-  "mcpServers": {
-    "googlemaps-polygon": {
-      "command": "python",
-      "args": ["-m", "src"],
-      "cwd": "/Users/miwa/spectee/ai/googlemaps-api-mcp"
-    }
-  }
-}
