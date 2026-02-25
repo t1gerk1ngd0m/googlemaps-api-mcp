@@ -1,6 +1,6 @@
-def main():
-    print("Hello from mcp-boilerplate!")
+import asyncio
 
+from src.server import main
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())

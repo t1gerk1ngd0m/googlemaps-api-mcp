@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>Draw Polygon - MCP Tool</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+        #map { width: 100%; height: calc(100% - 60px); }
+        #toolbar {
+            height: 60px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px;
+            background: #fff;
+            border-bottom: 1px solid #ddd;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        #toolbar .info {
+            font-size: 14px;
+            color: #555;
+        }
+        #toolbar .info .count {
+            font-weight: bold;
+            color: #1a73e8;
+        }
+        .btn {
+            padding: 10px 24px;
+            border: none;
+            border-radius: 6px;
+            font-size: 14px;
+            cursor: pointer;
+            font-weight: 500;
+        }
+        .btn-done {
+            background: #1a73e8;
+            color: #fff;
+        }
+        .btn-done:hover { background: #1557b0; }
+        .btn-done:disabled {
+            background: #ccc;
+            cursor: not-allowed;
+        }
+        .btn-clear {
+            background: #f1f3f4;
+            color: #333;
+            margin-right: 10px;
+        }
+        .btn-clear:hover { background: #e0e0e0; }
+        .btn-undo {
+            background: #f1f3f4;
+            color: #333;
+            margin-right: 10px;
+        }
+        .btn-undo:hover { background: #e0e0e0; }
+        #status {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0,0,0,0.7);
+            color: #fff;
+            padding: 10px 20px;
+            border-radius: 8px;
+            display: none;
+            z-index: 9999;
+        }
+    </style>
+</head>
+<body>
+    <div id="toolbar">
+        <div class="info">
+            Polygons: <span class="count" id="polygon-count">0</span>
+            &nbsp;|&nbsp; Draw polygons on the map, then click Done.
+        </div>
+        <div>
+            <button class="btn btn-undo" id="btn-undo" onclick="undoLast()">Undo</button>
+            <button class="btn btn-clear" id="btn-clear" onclick="clearAll()">Clear</button>
+            <button class="btn btn-done" id="btn-done" onclick="submitPolygons()" disabled>Done</button>
+        </div>
+    </div>
+    <div id="map"></div>
+    <div id="status"></div>
+
+    <script>
+        let map;
+        let drawingManager;
+        let polygons = [];
+
+        function initMap() {
+            map = new google.maps.Map(document.getElementById("map"), {
+                center: { lat: {{CENTER_LAT}}, lng: {{CENTER_LNG}} },
+                zoom: {{ZOOM}},
+                mapTypeId: "roadmap",
+                mapTypeControl: true,
+                streetViewControl: false,
+            });
+
+            drawingManager = new google.maps.drawing.DrawingManager({
+                drawingMode: google.maps.drawing.OverlayType.POLYGON,
+                drawingControl: true,
+                drawingControlOptions: {
+                    position: google.maps.ControlPosition.TOP_CENTER,
+                    drawingModes: [google.maps.drawing.OverlayType.POLYGON],
+                },
+                polygonOptions: {
+                    fillColor: "#1a73e8",
+                    fillOpacity: 0.25,
+                    strokeWeight: 2,
+                    strokeColor: "#1a73e8",
+                    clickable: true,
+                    editable: true,
+                    draggable: true,
+                    zIndex: 1,
+                },
+            });
+            drawingManager.setMap(map);
+
+            google.maps.event.addListener(
+                drawingManager,
+                "polygoncomplete",
+                function (polygon) {
+                    polygons.push(polygon);
+                    updateUI();
+                    drawingManager.setDrawingMode(null);
+                }
+            );
+        }
+
+        function updateUI() {
+            document.getElementById("polygon-count").textContent = polygons.length;
+            document.getElementById("btn-done").disabled = polygons.length === 0;
+        }
+
+        function undoLast() {
+            if (polygons.length > 0) {
+                const last = polygons.pop();
+                last.setMap(null);
+                updateUI();
+            }
+        }
+
+        function clearAll() {
+            polygons.forEach(p => p.setMap(null));
+            polygons = [];
+            updateUI();
+        }
+
+        function getPolygonData() {
+            return polygons.map(polygon => {
+                const path = polygon.getPath();
+                const coords = [];
+                for (let i = 0; i < path.getLength(); i++) {
+                    const point = path.getAt(i);
+                    coords.push({ lat: point.lat(), lng: point.lng() });
+                }
+                return coords;
+            });
+        }
+
+        async function submitPolygons() {
+            const data = getPolygonData();
+            if (data.length === 0) {
+                showStatus("No polygons drawn.", 2000);
+                return;
+            }
+
+            showStatus("Sending data...");
+            try {
+                const response = await fetch("/submit", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ polygons: data }),
+                });
+                if (response.ok) {
+                    showStatus("Done! You can close this tab.", 0);
+                    drawingManager.setMap(null);
+                    document.getElementById("btn-done").disabled = true;
+                    document.getElementById("btn-clear").disabled = true;
+                    document.getElementById("btn-undo").disabled = true;
+                } else {
+                    showStatus("Error submitting data. Please try again.", 3000);
+                }
+            } catch (e) {
+                showStatus("Connection error. The server may have stopped.", 3000);
+            }
+        }
+
+        function showStatus(msg, hideAfter) {
+            const el = document.getElementById("status");
+            el.textContent = msg;
+            el.style.display = "block";
+            if (hideAfter > 0) {
+                setTimeout(() => { el.style.display = "none"; }, hideAfter);
+            }
+        }
+
+        window.addEventListener("beforeunload", function () {
+            navigator.sendBeacon("/cancel", "");
+        });
+    </script>
+    <script
+        src="https://maps.googleapis.com/maps/api/js?key={{API_KEY}}&libraries=drawing&callback=initMap"
+        async defer
+    ></script>
+</body>
+</html>
